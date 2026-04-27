@@ -1,0 +1,677 @@
+# ============================================================
+#  SPACE DEFENDER 🚀
+#  A retro 2D space shooter for kids!
+#  Made with Python + Pygame
+#  Suitable for: Class 6 students and above
+# ============================================================
+#
+#  HOW TO RUN (Windows PowerShell):
+#    1. pip install pygame
+#    2. python main.py
+#
+# ============================================================
+
+import pygame   # The game library
+import random   # For spawning enemies at random positions
+import sys      # For cleanly exiting the program
+import math     # For explosion particle angles
+
+# ──────────────────────────────────────────────────────────────
+#  INITIALISE PYGAME
+#  pygame.init() starts all pygame modules (graphics, sound, etc.)
+# ──────────────────────────────────────────────────────────────
+pygame.init()
+
+# ──────────────────────────────────────────────────────────────
+#  SCREEN SETTINGS
+# ──────────────────────────────────────────────────────────────
+SCREEN_WIDTH  = 600   # Width of the game window in pixels
+SCREEN_HEIGHT = 700   # Height of the game window in pixels
+FPS           = 60    # Frames Per Second – how smooth the game runs
+
+screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
+pygame.display.set_caption("Space Defender")   # Window title
+
+clock = pygame.time.Clock()   # Helps control game speed
+
+# ──────────────────────────────────────────────────────────────
+#  COLOURS  (R, G, B)  – easy to change!
+# ──────────────────────────────────────────────────────────────
+BLACK      = (0,   0,   0)
+WHITE      = (255, 255, 255)
+YELLOW     = (255, 220,  50)
+CYAN       = (0,   220, 255)
+RED        = (220,  40,  40)
+ORANGE     = (255, 140,   0)
+GREEN      = (50,  220,  80)
+PURPLE     = (160,  60, 220)
+GREY       = (100, 100, 120)
+DARK_BLUE  = (5,    5,   30)   # Background colour
+LIGHT_BLUE = (130, 190, 255)
+
+# ──────────────────────────────────────────────────────────────
+#  FONTS
+# ──────────────────────────────────────────────────────────────
+font_big    = pygame.font.SysFont("Courier", 48, bold=True)
+font_medium = pygame.font.SysFont("Courier", 28, bold=True)
+font_small  = pygame.font.SysFont("Courier", 20)
+
+# ──────────────────────────────────────────────────────────────
+#  GAME CONSTANTS  <- change these to make the game easier/harder
+# ──────────────────────────────────────────────────────────────
+PLAYER_SPEED      = 5      # How fast the spaceship moves left/right
+BULLET_SPEED      = 8      # How fast bullets travel upward
+STARTING_LIVES    = 3      # Lives the player starts with
+SCORE_PER_ENEMY   = 10     # Points for destroying one enemy
+WIN_SCORE         = 200    # Score needed to win the game
+MAX_LEVEL         = 3      # Total number of levels
+
+# Enemy settings per level: (speed, spawn_delay_ms)
+LEVEL_SETTINGS = {
+    1: {"enemy_speed": 2,   "spawn_delay": 1400},   # Easy
+    2: {"enemy_speed": 3,   "spawn_delay": 1000},   # Medium
+    3: {"enemy_speed": 4,   "spawn_delay":  700},   # Hard
+}
+
+# ──────────────────────────────────────────────────────────────
+#  STAR BACKGROUND
+#  Stars are just random (x, y, size) tuples drawn each frame
+# ──────────────────────────────────────────────────────────────
+NUM_STARS = 120
+
+def make_stars(count):
+    """Create a list of random star positions for the background."""
+    return [
+        (random.randint(0, SCREEN_WIDTH),
+         random.randint(0, SCREEN_HEIGHT),
+         random.randint(1, 3))   # star size
+        for _ in range(count)
+    ]
+
+stars = make_stars(NUM_STARS)
+
+def draw_stars():
+    """Draw every star as a small white/grey circle."""
+    for (x, y, size) in stars:
+        pygame.draw.circle(screen, WHITE, (x, y), size)
+
+# ──────────────────────────────────────────────────────────────
+#  HELPER: draw text centred on screen at a given y position
+# ──────────────────────────────────────────────────────────────
+def draw_centred_text(text, font, colour, y):
+    surface = font.render(text, True, colour)
+    rect    = surface.get_rect(center=(SCREEN_WIDTH // 2, y))
+    screen.blit(surface, rect)
+
+# ──────────────────────────────────────────────────────────────
+#  HELPER: draw text at a fixed (x, y)
+# ──────────────────────────────────────────────────────────────
+def draw_text(text, font, colour, x, y):
+    surface = font.render(text, True, colour)
+    screen.blit(surface, (x, y))
+
+# ──────────────────────────────────────────────────────────────
+#  DRAW PLAYER SPACESHIP  (pixel-art style using shapes)
+#  The ship is centred around (cx, cy)
+# ──────────────────────────────────────────────────────────────
+def draw_player(cx, cy):
+    # Main body (tall thin rectangle)
+    pygame.draw.rect(screen, CYAN,
+                     (cx - 12, cy - 20, 24, 36))
+    # Cockpit window
+    pygame.draw.circle(screen, LIGHT_BLUE, (cx, cy - 8), 7)
+    # Left wing
+    pygame.draw.polygon(screen, CYAN, [
+        (cx - 12, cy + 5),
+        (cx - 28, cy + 16),
+        (cx - 12, cy + 16)
+    ])
+    # Right wing
+    pygame.draw.polygon(screen, CYAN, [
+        (cx + 12, cy + 5),
+        (cx + 28, cy + 16),
+        (cx + 12, cy + 16)
+    ])
+    # Engine flame (yellow/orange flicker)
+    flame_colour = YELLOW if pygame.time.get_ticks() % 200 < 100 else ORANGE
+    pygame.draw.polygon(screen, flame_colour, [
+        (cx - 6,  cy + 16),
+        (cx + 6,  cy + 16),
+        (cx,      cy + 26)
+    ])
+
+# ──────────────────────────────────────────────────────────────
+#  DRAW ENEMY ASTEROID  (pixel-art style)
+# ──────────────────────────────────────────────────────────────
+def draw_enemy(rect):
+    cx = rect.centerx
+    cy = rect.centery
+    r  = 20
+    # Rocky body
+    pygame.draw.circle(screen, ORANGE, (cx, cy), r)
+    pygame.draw.circle(screen, RED,    (cx, cy), r - 4, 3)
+    # Little craters
+    pygame.draw.circle(screen, GREY, (cx - 8, cy - 6), 4)
+    pygame.draw.circle(screen, GREY, (cx + 7, cy + 5), 3)
+
+# ──────────────────────────────────────────────────────────────
+#  DRAW BULLET
+# ──────────────────────────────────────────────────────────────
+def draw_bullet(rect):
+    pygame.draw.rect(screen, YELLOW, rect, border_radius=4)
+    glow = pygame.Rect(rect.x - 2, rect.y - 2,
+                       rect.width + 4, rect.height + 4)
+    pygame.draw.rect(screen, ORANGE, glow, 1, border_radius=4)
+
+# ──────────────────────────────────────────────────────────────
+#  DRAW HUD (score, lives, level)
+# ──────────────────────────────────────────────────────────────
+def draw_hud(score, lives, level):
+    draw_text(f"Score: {score}", font_small, WHITE,  10, 10)
+    draw_text(f"Level: {level}", font_small, YELLOW, 10, 34)
+    # Draw lives as hearts
+    hearts = "* " * lives   # ASCII-friendly hearts
+    draw_text("Lives: " + hearts.strip(), font_small, RED,
+              SCREEN_WIDTH - 200, 10)
+    # Progress bar toward WIN_SCORE
+    bar_width = 200
+    bar_x     = (SCREEN_WIDTH - bar_width) // 2
+    pygame.draw.rect(screen, GREY, (bar_x, 12, bar_width, 14), border_radius=7)
+    fill = int(bar_width * min(score, WIN_SCORE) / WIN_SCORE)
+    pygame.draw.rect(screen, GREEN, (bar_x, 12, fill, 14), border_radius=7)
+    draw_centred_text(f"{score}/{WIN_SCORE}", font_small, WHITE, 19)
+
+# ──────────────────────────────────────────────────────────────
+#  EXPLOSION EFFECT
+#  Simple particle sparks stored as a list of dicts
+# ──────────────────────────────────────────────────────────────
+particles = []   # Each particle: {x, y, vx, vy, life, colour}
+
+def spawn_explosion(cx, cy):
+    """Create spark particles at position (cx, cy)."""
+    for _ in range(18):
+        speed  = random.uniform(1.5, 5.0)
+        angle  = random.uniform(0, 6.28)   # 0 to 2*pi radians
+        colour = random.choice([YELLOW, ORANGE, RED, WHITE])
+        particles.append({
+            "x":      cx,
+            "y":      cy,
+            "vx":     math.cos(angle) * speed,
+            "vy":     math.sin(angle) * speed,
+            "life":   random.randint(15, 30),
+            "colour": colour
+        })
+
+def update_and_draw_particles():
+    """Move each particle and remove it when its life runs out."""
+    for p in particles[:]:   # iterate over a copy so we can remove safely
+        p["x"]    += p["vx"]
+        p["y"]    += p["vy"]
+        p["life"] -= 1
+        if p["life"] <= 0:
+            particles.remove(p)
+        else:
+            size = max(1, p["life"] // 8)   # shrinks as it ages
+            pygame.draw.circle(screen, p["colour"],
+                               (int(p["x"]), int(p["y"])), size)
+
+# ──────────────────────────────────────────────────────────────
+#  QUIZ QUESTIONS (Class 6 level - Math & Science)
+# ──────────────────────────────────────────────────────────────
+# Format: (question, [choices], correct_index_0_based, fun_fact)
+QUIZ_QUESTIONS = [
+    ("Which planet is closest to the Sun?",
+     ["A) Venus", "B) Mercury", "C) Earth", "D) Mars"],
+     1,
+     "Mercury is also the smallest planet!"),
+
+    ("What is 12 x 8?",
+     ["A) 84", "B) 96", "C) 92", "D) 88"],
+     1,
+     "12 eights = 96, a neat multiplication fact!"),
+
+    ("How many planets are in our Solar System?",
+     ["A) 7", "B) 10", "C) 8", "D) 9"],
+     2,
+     "Pluto was reclassified as a dwarf planet in 2006!"),
+
+    ("What is 144 divided by 12?",
+     ["A) 10", "B) 14", "C) 12", "D) 11"],
+     2,
+     "144 = 12 x 12, a perfect square!"),
+
+    ("Stars are made mostly of which gas?",
+     ["A) Oxygen", "B) Nitrogen", "C) Hydrogen", "D) Carbon"],
+     2,
+     "Our Sun burns 600 million tons of hydrogen every second!"),
+
+    ("What is 25% of 200?",
+     ["A) 40", "B) 50", "C) 25", "D) 75"],
+     1,
+     "25% means one-quarter of the total!"),
+]
+
+QUIZ_BONUS_POINTS = 30   # Bonus score for a correct quiz answer
+
+def run_quiz(level):
+    """
+    Show a quiz question between levels.
+    Returns bonus_points earned (30 if correct, 0 if wrong).
+    """
+    # Pick question based on which level was just completed
+    q_index  = (level - 1) % len(QUIZ_QUESTIONS)
+    q_text, choices, correct_idx, fun_fact = QUIZ_QUESTIONS[q_index]
+
+    answered   = False
+    result_msg = ""
+    bonus      = 0
+
+    while True:
+        clock.tick(FPS)
+        screen.fill(DARK_BLUE)
+        draw_stars()
+
+        draw_centred_text("LEVEL COMPLETE!",  font_big,    YELLOW, 80)
+        draw_centred_text("QUIZ TIME! Earn bonus points!",
+                          font_medium, CYAN, 148)
+        draw_centred_text(q_text, font_medium, WHITE, 205)
+
+        # Draw answer choices
+        for i, choice in enumerate(choices):
+            if not answered:
+                colour = LIGHT_BLUE
+            else:
+                colour = GREEN if i == correct_idx else GREY
+            draw_centred_text(choice, font_small, colour, 260 + i * 36)
+
+        draw_centred_text("Press A, B, C or D to answer",
+                          font_small, GREY, 420)
+
+        if answered:
+            c = GREEN if bonus > 0 else RED
+            draw_centred_text(result_msg, font_medium, c, 468)
+            draw_centred_text("Fact: " + fun_fact,
+                              font_small, YELLOW, 505)
+            draw_centred_text("Press ENTER to continue...",
+                              font_small, WHITE, 540)
+
+        pygame.display.flip()
+
+        # Handle events during quiz
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit(); sys.exit()
+
+            if event.type == pygame.KEYDOWN:
+                if not answered:
+                    key_map = {
+                        pygame.K_a: 0,
+                        pygame.K_b: 1,
+                        pygame.K_c: 2,
+                        pygame.K_d: 3,
+                    }
+                    if event.key in key_map:
+                        chosen   = key_map[event.key]
+                        answered = True
+                        if chosen == correct_idx:
+                            bonus      = QUIZ_BONUS_POINTS
+                            result_msg = f"Correct! +{QUIZ_BONUS_POINTS} bonus points!"
+                        else:
+                            bonus      = 0
+                            right      = choices[correct_idx][0]
+                            result_msg = f"Not quite! Answer was {right})"
+                elif event.key == pygame.K_RETURN:
+                    return bonus
+
+# ──────────────────────────────────────────────────────────────
+#  START SCREEN
+# ──────────────────────────────────────────────────────────────
+def show_start_screen():
+    while True:
+        clock.tick(FPS)
+        screen.fill(DARK_BLUE)
+        draw_stars()
+
+        draw_centred_text("SPACE DEFENDER", font_big, YELLOW, 100)
+        draw_centred_text("Protect Earth from asteroids!",
+                          font_medium, CYAN, 165)
+
+        # Controls info box
+        pygame.draw.rect(screen, (20, 20, 60),
+                         (120, 210, 360, 210), border_radius=12)
+        pygame.draw.rect(screen, CYAN,
+                         (120, 210, 360, 210), 2, border_radius=12)
+
+        draw_centred_text("CONTROLS",               font_medium, YELLOW, 230)
+        draw_centred_text("LEFT/RIGHT   Move ship",  font_small,  WHITE,  265)
+        draw_centred_text("SPACE        Shoot",       font_small,  WHITE,  293)
+        draw_centred_text("ESC          Quit anytime",font_small,  WHITE,  321)
+        draw_centred_text(f"Goal: Reach {WIN_SCORE} points!",
+                          font_small, GREEN, 349)
+        draw_centred_text(f"Lives: {STARTING_LIVES}  |  Levels: {MAX_LEVEL}",
+                          font_small, LIGHT_BLUE, 377)
+
+        draw_centred_text("Press ENTER to Start!",
+                          font_medium, GREEN, 460)
+        draw_centred_text("Press Q to Quit",
+                          font_small, GREY, 500)
+
+        pygame.display.flip()
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit(); sys.exit()
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_RETURN:
+                    return   # Start the game
+                if event.key in (pygame.K_q, pygame.K_ESCAPE):
+                    pygame.quit(); sys.exit()
+
+# ──────────────────────────────────────────────────────────────
+#  GAME OVER SCREEN
+# ──────────────────────────────────────────────────────────────
+def show_game_over_screen(score):
+    while True:
+        clock.tick(FPS)
+        screen.fill(DARK_BLUE)
+        draw_stars()
+
+        draw_centred_text("GAME OVER",             font_big,    RED,    200)
+        draw_centred_text(f"Your Score: {score}",  font_medium, YELLOW, 280)
+        draw_centred_text("Don't give up – try again!",
+                          font_medium, CYAN, 328)
+        draw_centred_text("Press ENTER to Play Again",
+                          font_medium, GREEN, 400)
+        draw_centred_text("Press Q to Quit",
+                          font_small, GREY, 445)
+
+        pygame.display.flip()
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit(); sys.exit()
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_RETURN:
+                    return True    # Play again
+                if event.key in (pygame.K_q, pygame.K_ESCAPE):
+                    return False   # Quit
+
+# ──────────────────────────────────────────────────────────────
+#  WIN SCREEN
+# ──────────────────────────────────────────────────────────────
+def show_win_screen(score):
+    while True:
+        clock.tick(FPS)
+        screen.fill(DARK_BLUE)
+        draw_stars()
+
+        draw_centred_text("YOU WIN!",      font_big,    YELLOW, 180)
+        draw_centred_text("Earth is safe - great job, defender!",
+                          font_medium, CYAN, 258)
+        draw_centred_text(f"Final Score: {score}",
+                          font_medium, GREEN, 308)
+        draw_centred_text("You are a Space Champion!",
+                          font_medium, YELLOW, 358)
+        draw_centred_text("Press ENTER to Play Again",
+                          font_medium, LIGHT_BLUE, 428)
+        draw_centred_text("Press Q to Quit",
+                          font_small, GREY, 473)
+
+        pygame.display.flip()
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit(); sys.exit()
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_RETURN:
+                    return True
+                if event.key in (pygame.K_q, pygame.K_ESCAPE):
+                    return False
+
+# ──────────────────────────────────────────────────────────────
+#  LEVEL TRANSITION SCREEN
+# ──────────────────────────────────────────────────────────────
+def show_level_screen(level, bonus):
+    """Flash the level number for 2 seconds before gameplay starts."""
+    for _ in range(FPS * 2):   # Show for 2 seconds
+        clock.tick(FPS)
+        screen.fill(DARK_BLUE)
+        draw_stars()
+        draw_centred_text(f"LEVEL  {level}", font_big,    YELLOW, 260)
+        draw_centred_text("Get ready!",       font_medium, CYAN,   340)
+        if bonus > 0:
+            draw_centred_text(f"Quiz Bonus: +{bonus} points",
+                              font_medium, GREEN, 390)
+        pygame.display.flip()
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit(); sys.exit()
+
+# ──────────────────────────────────────────────────────────────
+#  MAIN GAME LOOP
+# ──────────────────────────────────────────────────────────────
+def run_game():
+    """
+    The core game function.
+    Called once per 'play session'.
+    Returns True if the player wants to play again, False to quit.
+    """
+
+    # ── Game State Variables ──────────────────────────────────
+    score = 0
+    lives = STARTING_LIVES
+    level = 1
+
+    # ── Player (rectangle used for collision) ────────────────
+    player_x   = SCREEN_WIDTH // 2    # centre x of the ship
+    player_y   = SCREEN_HEIGHT - 60   # near the bottom
+
+    # Rect: 24 px wide, 36 px tall, centred on player_x/player_y
+    player_rect = pygame.Rect(player_x - 12, player_y - 20, 24, 36)
+
+    # ── Bullets ──────────────────────────────────────────────
+    # Each bullet is stored as a pygame.Rect(x, y, width, height)
+    bullets       = []
+    BULLET_W      = 6
+    BULLET_H      = 14
+    bullet_cooldown = 0   # frames before player can shoot again
+
+    # ── Enemies ──────────────────────────────────────────────
+    # Each enemy is stored as a pygame.Rect
+    enemies    = []
+    ENEMY_SIZE = 40   # Width and height of enemy hitbox
+
+    # ── Timers ───────────────────────────────────────────────
+    last_spawn_time = 0   # time (ms) when last enemy was spawned
+
+    # ── Level thresholds ─────────────────────────────────────
+    # Score needed to enter each level
+    LEVEL_THRESHOLDS = {1: 0, 2: 80, 3: 150}
+
+    # ── Flash message ────────────────────────────────────────
+    flash_msg   = ""
+    flash_timer = 0   # frames remaining to show the message
+
+    # ── Quiz tracking ────────────────────────────────────────
+    quiz_done_for_level = 0   # don't run the same quiz twice
+
+    # Show level intro
+    show_level_screen(level, bonus=0)
+
+    # ─────────────────────────────────────────────────────────
+    #  THE MAIN GAME LOOP
+    #  This runs ~60 times per second.
+    #  Each iteration = one "frame".
+    # ─────────────────────────────────────────────────────────
+    while True:
+        clock.tick(FPS)   # Pause until 1/60 second has passed
+
+        current_time = pygame.time.get_ticks()   # milliseconds since start
+
+        # ── 1. LEVEL PROGRESSION ─────────────────────────────
+        # Work out which level the score puts us on
+        new_level = 1
+        for lvl, threshold in LEVEL_THRESHOLDS.items():
+            if score >= threshold:
+                new_level = lvl
+
+        if new_level > level:
+            old_level = level
+            level = new_level
+            # Run quiz only once per level transition
+            if old_level > quiz_done_for_level:
+                quiz_done_for_level = old_level
+                bonus = run_quiz(old_level)
+                score += bonus
+            else:
+                bonus = 0
+            show_level_screen(level, bonus)
+
+        # ── 2. WIN CONDITION ─────────────────────────────────
+        if score >= WIN_SCORE:
+            return show_win_screen(score)
+
+        # ── 3. DIFFICULTY SETTINGS FOR THIS LEVEL ────────────
+        settings    = LEVEL_SETTINGS[level]
+        enemy_speed = settings["enemy_speed"]
+        spawn_delay = settings["spawn_delay"]
+
+        # ── 4. EVENT HANDLING ────────────────────────────────
+        # pygame.event.get() collects all inputs since last frame
+        for event in pygame.event.get():
+
+            # Close window (X button)
+            if event.type == pygame.QUIT:
+                pygame.quit(); sys.exit()
+
+            # Key pressed once (not held)
+            if event.type == pygame.KEYDOWN:
+                # ESC = quit
+                if event.key == pygame.K_ESCAPE:
+                    pygame.quit(); sys.exit()
+
+                # SPACE = shoot a bullet (if cooldown expired)
+                if event.key == pygame.K_SPACE and bullet_cooldown <= 0:
+                    bx = player_x - BULLET_W // 2
+                    by = player_y - 30   # tip of the ship
+                    bullets.append(pygame.Rect(bx, by, BULLET_W, BULLET_H))
+                    bullet_cooldown = 12   # ~0.2 seconds before next shot
+
+        # ── 5. CONTINUOUS KEY PRESSES (held keys) ────────────
+        keys = pygame.key.get_pressed()
+
+        if keys[pygame.K_LEFT]:
+            player_x -= PLAYER_SPEED
+        if keys[pygame.K_RIGHT]:
+            player_x += PLAYER_SPEED
+
+        # Keep ship within screen boundaries
+        player_x = max(30, min(SCREEN_WIDTH - 30, player_x))
+
+        # Update collision rect to match new position
+        player_rect.center = (player_x, player_y)
+
+        # Count down shooting cooldown
+        if bullet_cooldown > 0:
+            bullet_cooldown -= 1
+
+        # ── 6. SPAWN ENEMIES ─────────────────────────────────
+        # If enough time has passed, drop a new asteroid from the top
+        if current_time - last_spawn_time > spawn_delay:
+            ex = random.randint(ENEMY_SIZE, SCREEN_WIDTH - ENEMY_SIZE)
+            new_enemy = pygame.Rect(ex - ENEMY_SIZE // 2,
+                                    -ENEMY_SIZE,
+                                    ENEMY_SIZE, ENEMY_SIZE)
+            enemies.append(new_enemy)
+            last_spawn_time = current_time
+
+        # ── 7. MOVE BULLETS UPWARD ───────────────────────────
+        for bullet in bullets[:]:   # [:] = copy so removal is safe
+            bullet.y -= BULLET_SPEED
+            if bullet.y < -BULLET_H:   # gone off the top
+                bullets.remove(bullet)
+
+        # ── 8. MOVE ENEMIES DOWNWARD ─────────────────────────
+        for enemy in enemies[:]:
+            enemy.y += enemy_speed
+
+            # Enemy escaped past the bottom
+            if enemy.y > SCREEN_HEIGHT:
+                enemies.remove(enemy)
+                lives      -= 1
+                flash_msg   = "Asteroid escaped!  -1 life"
+                flash_timer = 90
+
+        # ── 9. COLLISION DETECTION ───────────────────────────
+        #
+        # BULLET vs ENEMY
+        # We loop over copies so that removal doesn't break the loop
+        for bullet in bullets[:]:
+            for enemy in enemies[:]:
+                if bullet.colliderect(enemy):
+                    # Both bullet and enemy are destroyed
+                    if bullet in bullets:
+                        bullets.remove(bullet)
+                    if enemy in enemies:
+                        enemies.remove(enemy)
+                    score      += SCORE_PER_ENEMY
+                    flash_msg   = f"+{SCORE_PER_ENEMY} points!"
+                    flash_timer = 45
+                    spawn_explosion(enemy.centerx, enemy.centery)
+                    break   # This bullet is gone; move to the next one
+
+        # ENEMY vs PLAYER
+        for enemy in enemies[:]:
+            if enemy.colliderect(player_rect):
+                enemies.remove(enemy)
+                lives      -= 1
+                flash_msg   = "Ouch!  -1 life"
+                flash_timer = 90
+                spawn_explosion(player_x, player_y)
+
+        # ── 10. CHECK GAME OVER ──────────────────────────────
+        if lives <= 0:
+            pygame.time.delay(600)   # brief pause for explosion to show
+            return show_game_over_screen(score)
+
+        # ── 11. DRAW EVERYTHING ──────────────────────────────
+        screen.fill(DARK_BLUE)   # clear the screen first
+        draw_stars()
+
+        for enemy in enemies:
+            draw_enemy(enemy)
+
+        for bullet in bullets:
+            draw_bullet(bullet)
+
+        draw_player(player_x, player_y)
+
+        update_and_draw_particles()
+
+        draw_hud(score, lives, level)
+
+        # Flash message (score popups, "Ouch!" etc.)
+        if flash_timer > 0:
+            colour = GREEN if "points" in flash_msg else RED
+            draw_centred_text(flash_msg, font_medium, colour,
+                              SCREEN_HEIGHT // 2 - 40)
+            flash_timer -= 1
+
+        # ── 12. UPDATE DISPLAY ───────────────────────────────
+        # pygame.display.flip() shows everything we just drew
+        pygame.display.flip()
+
+# ──────────────────────────────────────────────────────────────
+#  ENTRY POINT
+#  This block runs when you type:  python main.py
+# ──────────────────────────────────────────────────────────────
+if __name__ == "__main__":
+    show_start_screen()
+
+    # Keep playing as long as the player chooses "play again"
+    play_again = True
+    while play_again:
+        play_again = run_game()
+
+    pygame.quit()
+    sys.exit()
